@@ -273,6 +273,32 @@ export async function saveAccountBalances(input: Record<string, unknown>): Promi
     return fail(e)
   }
 }
+export async function deleteFixed(id: string): Promise<Result> {
+  try {
+    const session = await financeSession()
+    if (!session) return { ok: false, error: 'Tu sesión terminó.' }
+    if (!/^REC-[A-Za-z0-9-]+$/.test(id)) return { ok: false, error: 'Gasto inválido.' }
+    const { payload, user } = session
+    const found = await payload.find({
+      collection: 'recurring-expenses',
+      user,
+      overrideAccess: false,
+      where: { recurringKey: { equals: id } },
+      limit: 1,
+    })
+    if (!found.docs[0]) return { ok: false, error: 'Ese gasto ya no existe.' }
+    await payload.delete({
+      collection: 'recurring-expenses',
+      id: found.docs[0].id,
+      user,
+      overrideAccess: false,
+      context: { financeWrite: true },
+    })
+    return await updated()
+  } catch (e) {
+    return fail(e)
+  }
+}
 export async function saveGoal(input: Goal): Promise<Result> {
   try {
     const session = await financeSession()

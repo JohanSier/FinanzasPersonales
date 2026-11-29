@@ -183,6 +183,7 @@ const recurringBase = base('recurring-expenses', 'Gastos fijos')
 export const RecurringExpenses: CollectionConfig = {
   ...recurringBase,
   versions: { maxPerDoc: 30 },
+  access: { ...recurringBase.access, delete: appWrite },
   fields: [
     workspaceField,
     { name: 'recurringKey', type: 'text', required: true, unique: true },

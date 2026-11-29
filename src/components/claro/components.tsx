@@ -127,7 +127,7 @@ export function Modal({
           <X size={20} />
         </button>
         <div className="modal-head">
-          <span className="eyebrow">CLARO / FINANZAS PERSONALES</span>
+          <span className="eyebrow">Bonsai - Finanzas Personales</span>
           <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>

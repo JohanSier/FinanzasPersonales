@@ -9,6 +9,7 @@ import {
   saveGoal,
   saveLoan,
   deleteMovement,
+  deleteFixed,
   saveAccountBalances,
 } from '@/lib/claro/actions'
 import {
@@ -57,6 +58,7 @@ import {
   CircleAlert,
   CloudCheck,
   LogOut,
+  BellRing,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -221,6 +223,7 @@ export default function App({
   const [entryAccount, setEntryAccount] = useState(accounts[2])
   const [entryFrom, setEntryFrom] = useState('Bancolombia')
   const [confirmedBalance, setConfirmedBalance] = useState(0)
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>('default')
   const inFlight = useRef(false)
   const transactionKey = useRef('')
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -256,7 +259,7 @@ export default function App({
     totalFixed - essential,
   ]
   const arc = (i: number) => (totalFixed ? (distribution[i] / totalFixed) * 440 : 0)
-  const matchedFixed = fixed.find((f) => reference === `${f.id}-${month}`)
+  const matchedFixed = fixed.find((f) => reference.startsWith(`${f.id}-`))
   const salaryReference = reference.startsWith('NOM-')
   const salaryReceived = monthly
     .filter((m) => m.type === 'Ingreso' && m.category === 'Salario')
@@ -273,6 +276,36 @@ export default function App({
         ),
     )
     .reduce((a, f) => a + f.amount, 0)
+  const nextPaymentDate = (f: Fixed) => {
+    if (!f.day) return null
+    const now = new Date()
+    const make = (y: number, m: number) =>
+      new Date(y, m, Math.min(f.day!, new Date(y, m + 1, 0).getDate()), 12)
+    let next = make(now.getFullYear(), now.getMonth())
+    if (next <= now) next = make(now.getFullYear(), now.getMonth() + 1)
+    return next
+  }
+  const isFixedPaidIn = (f: Fixed, mk: string) =>
+    movements.some(
+      (m) =>
+        m.date.startsWith(mk) &&
+        (m.reference === `${f.id}-${mk}` ||
+          (f.id === 'REC-05' && m.type === 'Pago de deuda' && m.reference === 'MOTO')),
+    )
+  const todayDate = new Date()
+  const tomorrowDate = new Date()
+  tomorrowDate.setDate(todayDate.getDate() + 1)
+  const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
+  const reminders = fixed
+    .filter((f) => f.active && f.day)
+    .map((f) => ({ f, next: nextPaymentDate(f)! }))
+    .filter(({ next }) => sameDay(next, todayDate) || sameDay(next, tomorrowDate))
+    .map(({ f, next }) => {
+      const mk = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`
+      return { f, next, mk, when: sameDay(next, todayDate) ? 'Hoy' : 'Mañana' }
+    })
+    .filter(({ f, mk }) => !isFixedPaidIn(f, mk))
+  const reminderStamp = reminders.map((r) => `${r.f.id}:${r.mk}`).join('|')
   const projectionHorizon = chartView === 'Trimestre' ? 3 : 1
   const closingProjection =
     s.cash +
@@ -282,11 +315,12 @@ export default function App({
   const reportedUniversityDate = new Date(new Date(config.balanceConfirmedOn).getTime() - 86400000).toLocaleDateString('en-CA', {
     timeZone: 'America/Bogota',
   })
+  const refMonth = /-(\d{4}-\d{2})$/.exec(reference)?.[1]
   const defaultDate =
     matchedFixed?.id === 'REC-01' && reportedUniversityDate.startsWith(month)
       ? reportedUniversityDate
       : matchedFixed?.day
-        ? `${month}-${String(matchedFixed.day).padStart(2, '0')}`
+        ? `${refMonth || month}-${String(matchedFixed.day).padStart(2, '0')}`
         : salaryReference
           ? `${month}-${reference.slice(-2)}`
           : new Date().toLocaleDateString('en-CA').startsWith(month)
@@ -330,6 +364,30 @@ export default function App({
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
   }, [])
+  useEffect(() => {
+    if (typeof Notification !== 'undefined') setNotifPermission(Notification.permission)
+  }, [])
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    for (const r of reminders) {
+      const key = `reminded:${r.f.id}:${r.mk}`
+      try {
+        if (localStorage.getItem(key)) continue
+        localStorage.setItem(key, '1')
+      } catch {
+        continue
+      }
+      new Notification('Pago próximo', {
+        body: `${r.f.name}: ${cop(r.f.amount)} ${r.when === 'Hoy' ? 'vence hoy' : 'vence mañana'}.`,
+        icon: '/icon.svg',
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reminderStamp])
+  const enableNotifications = () => {
+    if (typeof Notification === 'undefined') return
+    void Notification.requestPermission().then(setNotifPermission)
+  }
   const notify = (message: string, error = false) => {
     setToast(message)
     setToastError(error)
@@ -347,7 +405,7 @@ export default function App({
     setReference(ref)
     setReconcile(t === 'Gasto' && ref === `REC-01-${reportedUniversityDate.slice(0, 7)}`)
     transactionKey.current = 'TX-' + crypto.randomUUID().toUpperCase()
-    const preset = fixed.find((f) => ref === `${f.id}-${month}`)
+    const preset = fixed.find((f) => ref.startsWith(`${f.id}-`))
     setEntryAmount(preset?.amount || (ref.startsWith('NOM-') ? config.monthlyIncome / 2 : 0))
     setEntryMethod(preset?.id === 'REC-04' ? 'Tarjeta Nu' : methods[0])
     setEntryAccount(t === 'Retiro' ? 'Efectivo' : accountFor(preset?.id === 'REC-04' ? 'Tarjeta Nu' : methods[0]))
@@ -734,6 +792,61 @@ export default function App({
             <ArrowRight size={17} className="shrink-0 text-[#8da66c]" />
           </button>
         )}
+      {reminders.length > 0 && (
+        <div className="rounded-2xl border border-[#ecd9a8] bg-[#fdf4df] p-4 sm:p-5">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#ecd9a8] bg-[#f9e9c4] text-[#a5762a]">
+              <BellRing size={20} strokeWidth={1.5} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <strong className="block text-sm text-[#6d5426]">
+                {reminders.length === 1
+                  ? 'Tienes un pago que se acerca'
+                  : `Tienes ${reminders.length} pagos que se acercan`}
+              </strong>
+              <span className="text-xs text-[#96793f]">
+                {reminders.every((r) => r.when === 'Hoy')
+                  ? 'Vencen hoy y aún no están registrados.'
+                  : 'Revisa si ya los pagaste antes de que venzan.'}
+              </span>
+            </div>
+            {notifPermission === 'default' && (
+              <button className="button secondary small shrink-0" onClick={enableNotifications}>
+                Activar avisos
+              </button>
+            )}
+          </div>
+          <div className="mt-3 space-y-2">
+            {reminders.map((r) => (
+              <div
+                key={`${r.f.id}-${r.mk}`}
+                className="flex items-center gap-3 rounded-xl bg-white/70 px-3 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <strong className="block truncate text-sm text-[#4a3d22]">{r.f.name}</strong>
+                  <span className="text-xs text-[#96793f]">
+                    {r.when === 'Hoy' ? 'Vence hoy' : 'Vence mañana'} ·{' '}
+                    {r.next.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}
+                  </span>
+                </div>
+                <strong className="text-sm text-[#4a3d22]">{cop(r.f.amount)}</strong>
+                <Badge tone={r.when === 'Hoy' ? 'orange' : 'neutral'}>{r.when}</Badge>
+                <button
+                  className="text-button shrink-0"
+                  onClick={() =>
+                    openTransaction(
+                      r.f.id === 'REC-05' ? 'Pago de deuda' : 'Gasto',
+                      r.f.id === 'REC-05' ? 'MOTO' : `${r.f.id}-${r.mk}`,
+                    )
+                  }
+                >
+                  Registrar pago
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="section-label">
         <h2>Tu mes en un vistazo</h2>
         <span>
@@ -1295,6 +1408,20 @@ export default function App({
                     }
                   >
                     Registrar pago <Plus size={13} />
+                  </button>
+                  <button
+                    className="text-button"
+                    disabled={saving}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `¿Eliminar "${f.name}"? Esta acción no se puede deshacer.`,
+                        )
+                      )
+                        void commit(() => deleteFixed(f.id), 'Gasto eliminado.')
+                    }}
+                  >
+                    Eliminar
                   </button>
                 </div>,
               ]),
