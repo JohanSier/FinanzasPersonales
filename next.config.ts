@@ -43,6 +43,7 @@ const nextConfig: NextConfig = {
   experimental: {
     // Caps static build workers (~250-380 MB each) to lower `next build` peak memory
     cpus: 2,
+    agentUpgrade: 'security',
     serverActions: {
       allowedOrigins: siteURL ? [siteURL] : [],
     },
